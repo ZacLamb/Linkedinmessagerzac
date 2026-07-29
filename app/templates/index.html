@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Fundarauw Intent Engine</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css">
+</head>
+<body class="container" style="padding-top: 2rem;">
+    <h2>🚀 Fundarauw LinkedIn Intent Agent</h2>
+    
+    <article>
+        <header><strong>Upload Intent CSV</strong></header>
+        <form action="/upload" method="post" enctype="multipart/form-data">
+            <input type="file" name="file" accept=".csv" required>
+            <small>Headers must include: <code>linkedin_url, full_name, company, job_title, intent_data</code></small>
+            <br><br>
+            <button type="submit">Process & Generate Pitches</button>
+        </form>
+    </article>
+
+    <h3>Outreach Queue</h3>
+    <table role="grid">
+        <thead>
+            <tr>
+                <th>Target</th>
+                <th>Intent</th>
+                <th>Generated Pitch</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for p in prospects %}
+            <tr>
+                <td>
+                    <strong>{{ p.full_name }}</strong><br>
+                    <small>{{ p.job_title }} @ {{ p.company }}</small><br>
+                    <a href="{{ p.linkedin_url }}" target="_blank">LinkedIn Profile</a>
+                </td>
+                <td><small>{{ p.intent_data }}</small></td>
+                <td>
+                    <textarea readonly rows="3">{{ p.generated_pitch }}</textarea>
+                </td>
+                <td>
+                    <mark>{{ p.status.value }}</mark>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</body>
+</html>
