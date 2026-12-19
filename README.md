@@ -1,17 +1,21 @@
-# Fundarauw LinkedIn Intent Agent
+# Fundara Signal Finder (LinkedIn outreach, human-in-the-loop)
 
-An agentic Human-in-the-Loop (HITL) system for processing LinkedIn intent data, generating personalized pitches for `fundarauw.com`, and managing outreach approval and responses.
+Finds MCA broker shops showing a buying signal for the Fundara CRM, drafts a first message, and gives
+Zac a daily list to approve. **Nothing is ever sent automatically**: Zac clicks "Copy message & open
+profile", pastes, sends, then marks it sent. (Automated LinkedIn sending gets accounts restricted.)
 
-## Setup & Deployment on Railway
+## Signals (past 7 days, via DataForSEO Google SERP)
+- MCA / business funding shops hiring reps or ISO managers (LinkedIn jobs and posts)
+- People asking which CRM to use for MCA (LinkedIn, Reddit, forums)
+- Centrex complaints / people switching
+- New shops announcing themselves
+- People posting about competitors (Convergehub, LendSaaS, Cloudsquare, MCA Suite)
 
-1. **Push to GitHub**: Initialize a Git repository and push this codebase to GitHub.
-2. **Deploy on Railway**:
-   - Create a new project on Railway.
-   - Attach a PostgreSQL database service (Railway automatically sets `DATABASE_URL`).
-   - Connect your GitHub repository to the web service.
-3. **Environment Variables**:
-   Set the following variables in Railway:
-   - `OPENAI_API_KEY`: Your OpenAI API key.
-   - `SLACK_WEBHOOK_URL`: (Optional) Slack webhook for 1-click review notifications.
-4. **CSV Format**:
-   Upload CSVs with headers: `linkedin_url`, `full_name`, `company`, `job_title`, `intent_data`.
+Each result is screened by OpenAI (relevance + 1-10 fit); only fit 6+ is queued.
+Runs daily at 10:00 UTC (5am ET) plus a "Find signals now" button. About $0.03 per run, capped by `SIGNAL_RUN_BUDGET`.
+
+## Railway variables
+`DATABASE_URL`, `OPENAI_API_KEY`, `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `APP_PASSWORD`,
+optional `SIGNAL_RUN_BUDGET` (default 0.25), `OPENAI_MODEL` (default gpt-4o-mini).
+
+`GET /api/today` returns the waiting list as JSON (for the morning brief). CSV upload still works.

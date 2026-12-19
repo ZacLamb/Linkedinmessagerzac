@@ -1,0 +1,191 @@
+"""Signal finder: finds MCA people showing a buying signal for the Fundara CRM, then drafts a
+message for Zac to approve and send himself. Nothing is ever sent automatically.
+
+Sources (all through DataForSEO's Google SERP API, past 7 days only):
+  - LinkedIn posts: MCA shops hiring reps / ISO managers, people asking for an MCA CRM,
+    people complaining about Centrex, new shops announcing themselves
+  - LinkedIn jobs: MCA / business funding companies hiring sales reps (a growing shop)
+  - Reddit and forums: "which CRM for MCA" threads
+
+Cost: one Google SERP page is about $0.002, so a full daily run of ~14 queries is about 3 cents.
+Hard cap per run: SIGNAL_RUN_BUDGET (default $0.25).
+"""
+import base64
+import datetime
+import json
+import os
+import re
+
+import requests
+from openai import OpenAI
+
+from app.database import SessionLocal, Prospect, Run, StatusEnum
+
+DFS_URL = "https://api.dataforseo.com/v3/serp/google/organic/live/advanced"
+BUDGET = float(os.getenv("SIGNAL_RUN_BUDGET", "0.25"))
+MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+# (signal_type, source, query). Kept tight to MCA so the AI check has little junk to throw out.
+QUERIES = [
+    ("hiring", "linkedin_job", 'site:linkedin.com/jobs "merchant cash advance" sales'),
+    ("hiring", "linkedin_job", 'site:linkedin.com/jobs "MCA" ("ISO manager" OR "ISO relations" OR "business development")'),
+    ("hiring", "linkedin_post", 'site:linkedin.com/posts "hiring" ("merchant cash advance" OR "MCA brokers" OR "MCA reps")'),
+    ("hiring", "linkedin_post", 'site:linkedin.com/posts "we\'re hiring" ("business funding" OR "revenue based financing") closers'),
+    ("crm_shopping", "linkedin_post", 'site:linkedin.com/posts ("MCA CRM" OR "CRM for MCA" OR "merchant cash advance CRM")'),
+    ("crm_shopping", "reddit", 'site:reddit.com ("MCA" OR "merchant cash advance") CRM'),
+    ("crm_shopping", "web", '("best CRM" OR "recommend a CRM" OR "which CRM") "merchant cash advance" broker'),
+    ("centrex_pain", "linkedin_post", 'site:linkedin.com/posts "Centrex" ("CRM" OR "software") (MCA OR funding)'),
+    ("centrex_pain", "reddit", 'site:reddit.com centrex CRM'),
+    ("centrex_pain", "web", '"centrex software" (alternative OR switching OR "moving off")'),
+    ("new_shop", "linkedin_post", 'site:linkedin.com/posts ("proud to announce" OR "excited to announce" OR "just launched") "business funding"'),
+    ("new_shop", "linkedin_post", 'site:linkedin.com/posts ("opened" OR "launched" OR "started") "my own" ("ISO" OR "MCA shop" OR "funding company")'),
+    ("competitor", "linkedin_post", 'site:linkedin.com/posts ("Convergehub" OR "LendSaaS" OR "Cloudsquare" OR "MCA Suite")'),
+    ("growth", "linkedin_post", 'site:linkedin.com/posts ("funded" OR "record month") "MCA" team (reps OR brokers)'),
+]
+
+SIGNAL_LABEL = {
+    "hiring": "Hiring reps (growing shop)",
+    "crm_shopping": "Shopping for a CRM",
+    "centrex_pain": "Centrex pain",
+    "new_shop": "New shop",
+    "competitor": "Talking about a competitor",
+    "growth": "Growing team",
+}
+
+FUNDARA = """Fundara CRM (fundara.co/mca-crm) is a CRM built only for MCA broker shops, run by Zac Lamb.
+It plugs revenue leakage: lead follow-up that runs itself, chasing bank statements and docs,
+submissions to lenders, offers and stips tracking, renewals, and an owner view of every rep's pipeline.
+Shops move over from Centrex, spreadsheets or generic CRMs. Book a call: fundara.co/book"""
+
+
+def _auth():
+    login, pw = os.getenv("DATAFORSEO_LOGIN"), os.getenv("DATAFORSEO_PASSWORD")
+    if not login or not pw:
+        raise RuntimeError("DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD are not set on this service")
+    return "Basic " + base64.b64encode(f"{login}:{pw}".encode()).decode()
+
+
+def serp(query):
+    body = [{"keyword": query, "location_code": 2840, "language_code": "en", "depth": 20,
+             "search_param": "&tbs=qdr:w"}]
+    r = requests.post(DFS_URL, headers={"Authorization": _auth(), "Content-Type": "application/json"},
+                      data=json.dumps(body), timeout=60)
+    j = r.json()
+    task = (j.get("tasks") or [{}])[0]
+    cost = float(task.get("cost") or j.get("cost") or 0)
+    items = []
+    for res in task.get("result") or []:
+        for it in res.get("items") or []:
+            if it.get("type") == "organic" and it.get("url"):
+                items.append({"url": it["url"].split("?")[0], "title": it.get("title") or "",
+                              "snippet": it.get("description") or ""})
+    return items, cost
+
+
+def person_link(url, title):
+    """Best link for Zac to message from, plus a name guess from the result."""
+    m = re.match(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/posts/([^_/]+)_", url)
+    if m:
+        name = re.split(r"\s+(?:on LinkedIn|posted|'s Post)|[:|–-]", title)[0].strip()
+        return f"https://www.linkedin.com/in/{m.group(1)}/", name, "LinkedIn DM"
+    if "linkedin.com/jobs" in url:
+        return url, "", "LinkedIn DM to the hiring manager / owner"
+    if "reddit.com" in url:
+        return url, "", "Reddit reply (helpful, not salesy)"
+    return url, "", "Comment or email"
+
+
+def qualify(client, sig_type, item, channel):
+    prompt = f"""You screen search results for Zac Lamb, who sells the Fundara CRM to MCA (merchant cash advance) broker shops.
+
+{FUNDARA}
+
+Search result (signal we searched for: {SIGNAL_LABEL.get(sig_type, sig_type)}):
+URL: {item['url']}
+Title: {item['title']}
+Snippet: {item['snippet']}
+
+Decide if this is a real person or company in the MCA / small-business funding broker world showing that signal now.
+Not relevant: lenders' consumer ads, generic CRM vendors, news sites, job boards with no company, banks, mortgage, real estate, crypto, CRM vendors themselves (unless someone is complaining about one).
+
+If relevant, write the first message Zac will send himself via: {channel}.
+Rules for the message:
+- Under 55 words, peer to peer, from Zac. Plain text, no emojis, no links unless it is a Reddit reply.
+- Open with the specific thing they posted or are doing (the hiring, the question, the launch). No flattery.
+- One line on how Fundara helps that exact situation (e.g. new reps ramp faster because follow-up and doc chasing run themselves; owner sees every rep's pipeline).
+- End with a low-pressure question that leads to a quick call. Never offer a tour or a free build-out. No prices.
+- Reddit: answer their question honestly first, mention Fundara as one option, disclose you run it.
+
+Return JSON only: {{"relevant": true|false, "score": 1-10, "name": "", "company": "", "title": "", "why_now": "one short line", "message": ""}}"""
+    resp = client.chat.completions.create(
+        model=MODEL, temperature=0.4, response_format={"type": "json_object"},
+        messages=[{"role": "user", "content": prompt}])
+    return json.loads(resp.choices[0].message.content)
+
+
+def run_signals(max_queries=None):
+    db = SessionLocal()
+    run = Run(note="")
+    db.add(run)
+    db.commit()
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    seen = {u for (u,) in db.query(Prospect.signal_url).filter(Prospect.signal_url.isnot(None)).all()}
+    seen |= {u for (u,) in db.query(Prospect.linkedin_url).all()}
+    notes = []
+    try:
+        for sig_type, source, q in QUERIES[: max_queries or len(QUERIES)]:
+            if run.cost >= BUDGET:
+                notes.append(f"Stopped at budget ${BUDGET:.2f}")
+                break
+            try:
+                items, cost = serp(q)
+            except Exception as e:  # one bad query shouldn't kill the run
+                notes.append(f"Query failed ({q[:40]}...): {e}")
+                continue
+            run.queries += 1
+            run.cost += cost
+            run.results += len(items)
+            for it in items:
+                link, name_guess, channel = person_link(it["url"], it["title"])
+                if it["url"] in seen or link in seen:
+                    continue
+                seen.update({it["url"], link})
+                try:
+                    v = qualify(client, sig_type, it, channel)
+                except Exception as e:
+                    notes.append(f"AI check failed: {e}")
+                    continue
+                if not v.get("relevant") or int(v.get("score") or 0) < 6 or not v.get("message"):
+                    continue
+                db.add(Prospect(
+                    linkedin_url=link, full_name=(v.get("name") or name_guess or "")[:255],
+                    company=(v.get("company") or "")[:255], job_title=(v.get("title") or "")[:255],
+                    intent_data=v.get("why_now") or SIGNAL_LABEL.get(sig_type), source=source,
+                    signal_type=sig_type, signal_url=it["url"][:800],
+                    signal_text=f"{it['title']}\n{it['snippet']}", score=int(v.get("score") or 0),
+                    channel=channel, generated_pitch=v["message"], status=StatusEnum.PENDING_REVIEW))
+                run.added += 1
+                db.commit()
+        run.note = "; ".join(notes)[:2000]
+        db.commit()
+        return {"queries": run.queries, "results": run.results, "added": run.added,
+                "cost": round(run.cost, 4), "notes": notes}
+    finally:
+        db.close()
+
+
+def last_run():
+    db = SessionLocal()
+    try:
+        return db.query(Run).order_by(Run.started_at.desc()).first()
+    finally:
+        db.close()
+
+
+def due_today(hour_utc=10):
+    """True once per day after hour_utc (10:00 UTC = 5am Eastern, ready before the 6am block)."""
+    now = datetime.datetime.utcnow()
+    if now.hour < hour_utc:
+        return False
+    r = last_run()
+    return not r or r.started_at.date() < now.date()

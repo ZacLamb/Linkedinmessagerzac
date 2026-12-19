@@ -1,50 +1,78 @@
 <!DOCTYPE html>
-<html>
-<head>
-    <title>Fundarauw Intent Engine</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css">
-</head>
-<body class="container" style="padding-top: 2rem;">
-    <h2>🚀 Fundarauw LinkedIn Intent Agent</h2>
-    
-    <article>
-        <header><strong>Upload Intent CSV</strong></header>
-        <form action="/upload" method="post" enctype="multipart/form-data">
-            <input type="file" name="file" accept=".csv" required>
-            <small>Headers must include: <code>linkedin_url, full_name, company, job_title, intent_data</code></small>
-            <br><br>
-            <button type="submit">Process & Generate Pitches</button>
-        </form>
-    </article>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fundara Signal Finder</title>
+<style>
+:root{--navy:#0B0F1A;--mint:#00E5B0;--blue:#3AA0FF;--line:#E1E7F0;--mute:#5B6880;--paper:#F5F8FC}
+*{box-sizing:border-box}body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;background:var(--paper);color:#0F1722;font-size:15px;line-height:1.5}
+header{background:var(--navy);color:#fff;border-bottom:3px solid var(--mint)}.wrap{max-width:1000px;margin:0 auto;padding:14px 16px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.brand{font-weight:800;font-size:1.15rem}.brand small{display:block;color:#8FA3C4;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs a{color:#fff;text-decoration:none;border:1px solid #2A3550;padding:7px 11px;border-radius:8px;font-size:.84rem;font-weight:600}.tabs a.on{background:linear-gradient(90deg,var(--mint),var(--blue));color:var(--navy);border-color:transparent}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:16px 0}.stat{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px}.stat b{font-size:1.4rem;display:block;line-height:1.1}.stat span{font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);font-weight:700}
+.btn{font:700 .86rem system-ui;padding:10px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;color:#0F1722;text-decoration:none;display:inline-block}
+.btn.go{background:linear-gradient(90deg,var(--mint),var(--blue));border:0;color:var(--navy)}.btn.sm{padding:7px 10px;font-size:.8rem}
+.note{background:#fff;border-left:4px solid var(--blue);padding:10px 14px;border-radius:6px;margin:12px 0;font-size:.92rem}.note.warn{border-color:#B42318}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px}
+.card h3{margin:0;font-size:1.02rem}.meta{color:var(--mute);font-size:.84rem}.tag{display:inline-block;font-size:.68rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:rgba(58,160,255,.13);color:#1F6FC0;margin-right:6px}
+.tag.score{background:rgba(0,229,176,.18);color:#037A5E}.why{margin:8px 0;font-weight:600}
+details{margin:6px 0}summary{cursor:pointer;color:var(--mute);font-size:.84rem}.src{white-space:pre-wrap;font-size:.85rem;color:#33405a;background:var(--paper);padding:8px;border-radius:6px}
+textarea{width:100%;min-height:96px;font:15px/1.45 system-ui;padding:10px;border:1px solid var(--line);border-radius:8px;margin:8px 0}
+.acts{display:flex;gap:8px;flex-wrap:wrap}.done{opacity:.45}
+</style></head><body>
+<header><div class="wrap top"><div class="brand">Fundara Signal Finder<small>Daily list · you send, the bot never does</small></div>
+<nav class="tabs">
+<a href="/?view=today" class="{{ 'on' if view=='today' }}">To send ({{ counts['PENDING_REVIEW'] }})</a>
+<a href="/?view=opened" class="{{ 'on' if view=='opened' }}">Opened ({{ counts['APPROVED'] }})</a>
+<a href="/?view=sent" class="{{ 'on' if view=='sent' }}">Sent ({{ counts['SENT'] + counts['REPLIED'] }})</a>
+<a href="/?view=skipped" class="{{ 'on' if view=='skipped' }}">Skipped</a>
+<a href="/?view=upload" class="{{ 'on' if view=='upload' }}">CSV</a></nav></div></header>
+<main class="wrap">
+{% if not dfs %}<div class="note warn">DataForSEO isn't connected yet. Add <b>DATAFORSEO_LOGIN</b> and <b>DATAFORSEO_PASSWORD</b> to this service's Variables in Railway (same values as the niche checker).</div>{% endif %}
+{% if not locked %}<div class="note warn">No password set: anyone with this link can see the list. Add <b>APP_PASSWORD</b> in Railway.</div>{% endif %}
+<div class="bar">
+<div class="stat"><span>Waiting</span><b>{{ counts['PENDING_REVIEW'] }}</b></div>
+<div class="stat"><span>Sent 7 days</span><b>{{ sent_week }}</b></div>
+<div class="stat"><span>Replies</span><b>{{ replied }}</b></div>
+<div class="meta">Last search: {% if last %}{{ last.started_at.strftime('%b %d %H:%M') }} UTC · {{ last.added }} new from {{ last.results }} results · ${{ '%.3f' % last.cost }}{% else %}never{% endif %}{% if running %} · <b>searching now…</b>{% endif %}<br>Runs by itself every day at 5am Eastern.</div>
+<form method="post" action="/run" style="margin-left:auto"><button class="btn go" {% if running or not dfs %}disabled{% endif %}>Find signals now</button></form>
+</div>
 
-    <h3>Outreach Queue</h3>
-    <table role="grid">
-        <thead>
-            <tr>
-                <th>Target</th>
-                <th>Intent</th>
-                <th>Generated Pitch</th>
-                <th>Status</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for p in prospects %}
-            <tr>
-                <td>
-                    <strong>{{ p.full_name }}</strong><br>
-                    <small>{{ p.job_title }} @ {{ p.company }}</small><br>
-                    <a href="{{ p.linkedin_url }}" target="_blank">LinkedIn Profile</a>
-                </td>
-                <td><small>{{ p.intent_data }}</small></td>
-                <td>
-                    <textarea readonly rows="3">{{ p.generated_pitch }}</textarea>
-                </td>
-                <td>
-                    <mark>{{ p.status.value }}</mark>
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</body>
-</html>
+{% if view == 'upload' %}
+<div class="card"><h3>Add people from a CSV</h3><p class="meta">Headers: linkedin_url, full_name, company, job_title, intent_data. A message is drafted for each.</p>
+<form action="/upload" method="post" enctype="multipart/form-data"><input type="file" name="file" accept=".csv" required> <button class="btn go">Upload</button></form></div>
+{% else %}
+{% if not prospects %}<p class="meta">Nothing here{% if view=='today' %} yet. Hit "Find signals now", or check back after the 5am run{% endif %}.</p>{% endif %}
+{% for p in prospects %}
+<div class="card" id="c{{ p.id }}">
+  <div>{% if p.signal_type %}<span class="tag">{{ labels.get(p.signal_type, p.signal_type) }}</span>{% endif %}{% if p.score %}<span class="tag score">Fit {{ p.score }}/10</span>{% endif %}<span class="meta">{{ p.channel or 'LinkedIn DM' }}</span></div>
+  <h3 style="margin-top:6px">{{ p.full_name or 'Unknown name' }}{% if p.company %} · {{ p.company }}{% endif %}</h3>
+  {% if p.job_title %}<div class="meta">{{ p.job_title }}</div>{% endif %}
+  <div class="why">{{ p.intent_data }}</div>
+  {% if p.signal_text %}<details><summary>What they posted</summary><div class="src">{{ p.signal_text }}</div>{% if p.signal_url %}<a class="meta" href="{{ p.signal_url }}" target="_blank" rel="noopener">Open the post / listing</a>{% endif %}</details>{% endif %}
+  <textarea id="m{{ p.id }}">{{ p.generated_pitch }}</textarea>
+  <div class="acts">
+    <button class="btn go" onclick="copyOpen({{ p.id }}, '{{ p.linkedin_url }}')">Copy message &amp; open profile</button>
+    <button class="btn sm" onclick="setStatus({{ p.id }}, 'SENT')">Mark sent</button>
+    <button class="btn sm" onclick="setStatus({{ p.id }}, 'REJECTED')">Skip</button>
+    {% if view == 'sent' and p.status.value == 'SENT' %}
+    <form method="post" action="/api/prospects/{{ p.id }}/reply" style="display:flex;gap:6px;flex:1"><input name="response_text" placeholder="They replied: …" style="flex:1;padding:8px;border:1px solid var(--line);border-radius:8px"><button class="btn sm">Log reply</button></form>
+    {% endif %}
+    {% if p.response_text %}<div class="meta">Reply: {{ p.response_text }}</div>{% endif %}
+  </div>
+</div>
+{% endfor %}
+{% endif %}
+</main>
+<script>
+async function post(id, status) {
+  const fd = new FormData(); fd.append('status', status); fd.append('message', document.getElementById('m' + id).value);
+  return fetch('/api/prospects/' + id + '/status', { method: 'POST', body: fd });
+}
+async function copyOpen(id, url) {
+  const text = document.getElementById('m' + id).value;
+  try { await navigator.clipboard.writeText(text); } catch (e) { const t = document.getElementById('m' + id); t.select(); document.execCommand('copy'); }
+  window.open(url, '_blank', 'noopener');
+  if ('{{ view }}' === 'today') { await post(id, 'APPROVED'); document.getElementById('c' + id).classList.add('done'); }
+}
+async function setStatus(id, status) { await post(id, status); document.getElementById('c' + id).remove(); }
+</script>
+</body></html>
