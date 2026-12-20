@@ -1,7 +1,7 @@
 """Signal finder: finds MCA people showing a buying signal for the Fundara CRM, then drafts a
 message for Zac to approve and send himself. Nothing is ever sent automatically.
 
-Sources (all through DataForSEO's Google SERP API, past month by default; SIGNAL_WINDOW=w for past week):
+Sources (all through DataForSEO's Google SERP API, freshness judged from snippet dates, since Google's date filter hides result URLs):
   - LinkedIn posts: MCA shops hiring reps / ISO managers, people asking for an MCA CRM,
     people complaining about Centrex, new shops announcing themselves
   - LinkedIn jobs: MCA / business funding companies hiring sales reps (a growing shop)
@@ -67,8 +67,10 @@ def _auth():
 
 
 def serp(query):
-    body = [{"keyword": query, "location_code": 2840, "language_code": "en", "depth": 20,
-             "search_param": "&tbs=qdr:" + os.getenv("SIGNAL_WINDOW", "m")}]
+    # No Google time filter: with &tbs=qdr Google hides every result URL behind google.com/goto
+    # redirects. Freshness is judged by the AI from the "N days ago" date in the snippet instead,
+    # and anything already seen is skipped by URL.
+    body = [{"keyword": query, "location_code": 2840, "language_code": "en", "depth": 20}]
     r = requests.post(DFS_URL, headers={"Authorization": _auth(), "Content-Type": "application/json"},
                       data=json.dumps(body), timeout=60)
     j = r.json()
@@ -108,6 +110,7 @@ Title: {item['title']}
 Snippet: {item['snippet']}
 
 Decide if this is a real person or company in the MCA / small-business funding broker world showing that signal now.
+Freshness: if the snippet shows a date older than about 60 days (today is {datetime.date.today().isoformat()}), it is not relevant.
 Not relevant: lenders' consumer ads, generic CRM vendors, news sites, job boards with no company, banks, mortgage, real estate, crypto, CRM vendors themselves (unless someone is complaining about one).
 
 If relevant, write the first message Zac will send himself via: {channel}.
