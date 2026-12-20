@@ -1,13 +1,13 @@
 """Signal finder: finds MCA people showing a buying signal for the Fundara CRM, then drafts a
 message for Zac to approve and send himself. Nothing is ever sent automatically.
 
-Sources (all through DataForSEO's Google SERP API, past 7 days only):
+Sources (all through DataForSEO's Google SERP API, past month by default; SIGNAL_WINDOW=w for past week):
   - LinkedIn posts: MCA shops hiring reps / ISO managers, people asking for an MCA CRM,
     people complaining about Centrex, new shops announcing themselves
   - LinkedIn jobs: MCA / business funding companies hiring sales reps (a growing shop)
   - Reddit and forums: "which CRM for MCA" threads
 
-Cost: one Google SERP page is about $0.002, so a full daily run of ~14 queries is about 3 cents.
+Cost: a full run of 14 queries is about $0.10-0.12 (DataForSEO live SERP pricing).
 Hard cap per run: SIGNAL_RUN_BUDGET (default $0.25).
 """
 import base64
@@ -24,6 +24,7 @@ from app.database import SessionLocal, Prospect, Run, StatusEnum
 DFS_URL = "https://api.dataforseo.com/v3/serp/google/organic/live/advanced"
 BUDGET = float(os.getenv("SIGNAL_RUN_BUDGET", "0.25"))
 MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+MIN_SCORE = int(os.getenv("SIGNAL_MIN_SCORE", "5"))
 
 # (signal_type, source, query). Kept tight to MCA so the AI check has little junk to throw out.
 QUERIES = [
@@ -67,7 +68,7 @@ def _auth():
 
 def serp(query):
     body = [{"keyword": query, "location_code": 2840, "language_code": "en", "depth": 20,
-             "search_param": "&tbs=qdr:w"}]
+             "search_param": "&tbs=qdr:" + os.getenv("SIGNAL_WINDOW", "m")}]
     r = requests.post(DFS_URL, headers={"Authorization": _auth(), "Content-Type": "application/json"},
                       data=json.dumps(body), timeout=60)
     j = r.json()
@@ -76,7 +77,8 @@ def serp(query):
     items = []
     for res in task.get("result") or []:
         for it in res.get("items") or []:
-            if it.get("type") == "organic" and it.get("url"):
+            u = it.get("url") or ""
+            if it.get("type") == "organic" and u.startswith("http") and "google.com" not in u:
                 items.append({"url": it["url"].split("?")[0], "title": it.get("title") or "",
                               "snippet": it.get("description") or ""})
     return items, cost
@@ -116,7 +118,9 @@ Rules for the message:
 - End with a low-pressure question that leads to a quick call. Never offer a tour or a free build-out. No prices.
 - Reddit: answer their question honestly first, mention Fundara as one option, disclose you run it.
 
-Return JSON only: {{"relevant": true|false, "score": 1-10, "name": "", "company": "", "title": "", "why_now": "one short line", "message": ""}}"""
+Job boards and aggregators (MCAJobBoard, Indeed, ZipRecruiter, Glassdoor) are only relevant if the snippet names the hiring company; then use that company.
+
+Return JSON only: {{"relevant": true|false, "reason": "why or why not, one short line", "score": 1-10, "name": "", "company": "", "title": "", "why_now": "one short line", "message": ""}}"""
     resp = client.chat.completions.create(
         model=MODEL, temperature=0.4, response_format={"type": "json_object"},
         messages=[{"role": "user", "content": prompt}])
@@ -155,7 +159,16 @@ def run_signals(max_queries=None):
                 except Exception as e:
                     notes.append(f"AI check failed: {e}")
                     continue
-                if not v.get("relevant") or int(v.get("score") or 0) < 6 or not v.get("message"):
+                keep = v.get("relevant") and int(v.get("score") or 0) >= MIN_SCORE and v.get("message")
+                if not keep:
+                    # Saved as skipped (not shown in "To send") so it's never re-checked and Zac can see why.
+                    db.add(Prospect(linkedin_url=link, full_name=(v.get("name") or name_guess or "")[:255],
+                                    company=(v.get("company") or "")[:255], source=source, signal_type=sig_type,
+                                    signal_url=it["url"][:800], signal_text=f"{it['title']}\n{it['snippet']}",
+                                    score=int(v.get("score") or 0), channel=channel,
+                                    intent_data=("AI skipped: " + (v.get("reason") or "not relevant"))[:900],
+                                    generated_pitch=v.get("message") or "", status=StatusEnum.REJECTED))
+                    db.commit()
                     continue
                 db.add(Prospect(
                     linkedin_url=link, full_name=(v.get("name") or name_guess or "")[:255],
