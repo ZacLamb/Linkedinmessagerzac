@@ -121,6 +121,19 @@ def run_now(bg: BackgroundTasks):
     return RedirectResponse("/?view=today&started=1", status_code=303)
 
 
+@app.get("/api/debug-serp")
+def debug_serp(q: str = 'site:linkedin.com/jobs "merchant cash advance" sales', window: str = "m"):
+    """Raw DataForSEO items for one query (behind the login), for tuning the signal finder."""
+    import base64, json as _j, requests as _rq
+    from app.signals import _auth, DFS_URL
+    body = [{"keyword": q, "location_code": 2840, "language_code": "en", "depth": 10, "search_param": "&tbs=qdr:" + window}]
+    j = _rq.post(DFS_URL, headers={"Authorization": _auth(), "Content-Type": "application/json"}, data=_j.dumps(body), timeout=60).json()
+    task = (j.get("tasks") or [{}])[0]
+    items = [it for res in (task.get("result") or []) for it in (res.get("items") or [])]
+    return {"status": task.get("status_message"), "cost": task.get("cost"),
+            "items": [{k: it.get(k) for k in ("type", "url", "title", "domain", "breadcrumb", "description")} for it in items[:12]]}
+
+
 @app.get("/api/today")
 def api_today(db: Session = Depends(get_db)):
     """For the morning brief: today's approved-to-send list as JSON."""
