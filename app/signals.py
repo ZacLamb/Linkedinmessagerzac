@@ -242,8 +242,11 @@ def last_run():
 
 def due_today(hour_utc=10):
     """True once per day after hour_utc (10:00 UTC = 5am Eastern, ready before the 6am block)."""
+    # Due once today's 10:00 UTC slot has passed and no run started since that slot. (Comparing dates
+    # alone skipped a morning when a manual run had happened after midnight UTC.)
     now = datetime.datetime.utcnow()
-    if now.hour < hour_utc:
+    slot = now.replace(hour=hour_utc, minute=0, second=0, microsecond=0)
+    if now < slot:
         return False
     r = last_run()
-    return not r or r.started_at.date() < now.date()
+    return not r or r.started_at < slot
