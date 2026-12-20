@@ -112,7 +112,7 @@ def person_link(url, title):
         name = re.split(r"\s+(?:on LinkedIn|posted|'s Post)|[:|–-]", title)[0].strip()
         return f"https://www.linkedin.com/in/{m.group(1)}/", name, "LinkedIn DM"
     if "linkedin.com/jobs" in url:
-        return url, "", "LinkedIn DM to the hiring manager / owner"
+        return url, "", "LinkedIn DM to the owner / hiring manager"
     if "reddit.com" in url:
         return url, "", "Reddit reply (helpful, not salesy)"
     return url, "", "Comment or email"

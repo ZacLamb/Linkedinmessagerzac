@@ -42,7 +42,7 @@ class Prospect(Base):
     signal_url = Column(String(800), nullable=True)
     signal_text = Column(Text, nullable=True)
     score = Column(Integer, nullable=True)           # 1-10 fit, from the AI check
-    channel = Column(String(40), nullable=True)      # where to send: LinkedIn DM / Reddit reply / comment
+    channel = Column(String(120), nullable=True)      # where to send: LinkedIn DM / Reddit reply / comment
 
     generated_pitch = Column(Text, nullable=True)
     status = Column(Enum(StatusEnum), default=StatusEnum.PENDING_REVIEW)
@@ -65,7 +65,7 @@ class Run(Base):
 
 NEW_COLUMNS = {
     "source": "VARCHAR(40)", "signal_type": "VARCHAR(60)", "signal_url": "VARCHAR(800)",
-    "signal_text": "TEXT", "score": "INTEGER", "channel": "VARCHAR(40)",
+    "signal_text": "TEXT", "score": "INTEGER", "channel": "VARCHAR(120)",
 }
 
 
@@ -77,3 +77,4 @@ def init_db():
     with engine.begin() as conn:
         for name, typ in NEW_COLUMNS.items():
             conn.execute(text(f"ALTER TABLE prospects ADD COLUMN IF NOT EXISTS {name} {typ}"))
+        conn.execute(text("ALTER TABLE prospects ALTER COLUMN channel TYPE VARCHAR(120)"))
