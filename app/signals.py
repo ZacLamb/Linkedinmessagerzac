@@ -110,12 +110,17 @@ def person_link(url, title):
     m = re.match(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/posts/([^_/]+)_", url)
     if m:
         name = re.split(r"\s+(?:on LinkedIn|posted|'s Post)|[:|–-]", title)[0].strip()
-        return f"https://www.linkedin.com/in/{m.group(1)}/", name, "LinkedIn DM"
+        # Open the post itself: the slug can be a person or a company page, and /in/<company> 404s.
+        return url, name, "LinkedIn DM (open post, click the author)"
     if "linkedin.com/jobs" in url:
         return url, "", "LinkedIn DM to the owner / hiring manager"
     if "reddit.com" in url:
         return url, "", "Reddit reply (helpful, not salesy)"
     return url, "", "Comment or email"
+
+
+# Never prospect ourselves or CRM / MCA-software vendors.
+EXCLUDE = re.compile(r"\b(fundara|zac ?lamb|cloudsquare|smartmca|smart mca|centrex|convergehub|lendsaas|mca ?suite|lendingwise|okda|debtpaypro|salesforce|hubspot|gohighlevel|highlevel)\b", re.I)
 
 
 def qualify(client, sig_type, item, channel):
@@ -130,7 +135,7 @@ Snippet: {item['snippet']}
 
 Decide if this is a real person or company in the MCA / small-business funding broker world showing that signal now.
 Freshness: if the snippet shows a date older than about 60 days (today is {datetime.date.today().isoformat()}), it is not relevant.
-Not relevant: lenders' consumer ads, generic CRM vendors, news sites, job boards with no company, banks, mortgage, real estate, crypto, CRM vendors themselves (unless someone is complaining about one).
+Not relevant: Fundara or Zac Lamb himself; any CRM or MCA software vendor or their staff (Cloudsquare, SmartMCA, Centrex, Convergehub, LendSaaS, MCA Suite, Okda and similar) unless it is a broker complaining about one; lenders' consumer ads, generic CRM vendors, news sites, job boards with no company, banks, mortgage, real estate, crypto, CRM vendors themselves (unless someone is complaining about one).
 
 If relevant, write the first message Zac will send himself via: {channel}.
 Rules for the message:
@@ -157,6 +162,9 @@ def run_signals(max_queries=None):
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
     seen = {u for (u,) in db.query(Prospect.signal_url).filter(Prospect.signal_url.isnot(None)).all()}
     seen |= {u for (u,) in db.query(Prospect.linkedin_url).all()}
+    # One open card per company: skip companies already waiting or opened.
+    companies = {(c or "").strip().lower() for (c,) in db.query(Prospect.company).filter(
+        Prospect.status.in_([StatusEnum.PENDING_REVIEW, StatusEnum.APPROVED])).all() if c}
     notes = []
     try:
         for sig_type, source, q in QUERIES[: max_queries or len(QUERIES)]:
@@ -177,6 +185,8 @@ def run_signals(max_queries=None):
                     continue
                 it["url"] = real if "google.com/goto" not in it["url"] else real.split("?")[0]
                 link, name_guess, channel = person_link(it["url"], it["title"])
+                if EXCLUDE.search(it["title"] + " " + it["url"]):
+                    continue
                 if it["url"] in seen or link in seen:
                     continue
                 seen.update({it["url"], link})
@@ -186,6 +196,13 @@ def run_signals(max_queries=None):
                     notes.append(f"AI check failed: {e}")
                     continue
                 keep = v.get("relevant") and int(v.get("score") or 0) >= MIN_SCORE and v.get("message")
+                co = (v.get("company") or "").strip().lower()
+                if keep and co and co in companies:
+                    keep = False
+                    v["reason"] = f"already queued another signal for {v.get('company')}"
+                if keep and EXCLUDE.search(" ".join(str(v.get(k) or "") for k in ("name", "company"))):
+                    keep = False
+                    v["reason"] = "vendor / ourselves"
                 if not keep:
                     # Saved as skipped (not shown in "To send") so it's never re-checked and Zac can see why.
                     db.add(Prospect(linkedin_url=link, full_name=(v.get("name") or name_guess or "")[:255],
@@ -204,6 +221,8 @@ def run_signals(max_queries=None):
                     signal_text=f"{it['title']}\n{it['snippet']}", score=int(v.get("score") or 0),
                     channel=channel, generated_pitch=v["message"], status=StatusEnum.PENDING_REVIEW))
                 run.added += 1
+                if co:
+                    companies.add(co)
                 db.commit()
         run.note = "; ".join(notes)[:2000]
         db.commit()
