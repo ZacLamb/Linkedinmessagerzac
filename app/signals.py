@@ -80,10 +80,27 @@ def serp(query):
     for res in task.get("result") or []:
         for it in res.get("items") or []:
             u = it.get("url") or ""
-            if it.get("type") == "organic" and u.startswith("http") and "google.com" not in u:
-                items.append({"url": it["url"].split("?")[0], "title": it.get("title") or "",
-                              "snippet": it.get("description") or ""})
+            if it.get("type") == "organic" and u.startswith("http"):
+                items.append({"url": u, "title": it.get("title") or "", "snippet": it.get("description") or ""})
     return items, cost
+
+
+_UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/131 Safari/537.36"}
+
+
+def resolve(url):
+    """Google now wraps result URLs in google.com/goto?url=... redirects. Follow them to the real page;
+    if Google answers with an interstitial instead of a redirect, take the first real link on it."""
+    if "google.com/goto" not in url:
+        return url
+    try:
+        r = requests.get(url, headers=_UA, timeout=15, allow_redirects=True)
+        if "google." not in r.url.split("/")[2]:
+            return r.url.split("?")[0]
+        m = re.search(r'https://(?![^"\'<>]*google\.)[^"\'<>\s&]+', r.text)
+        return m.group(0).split("?")[0] if m else None
+    except Exception:
+        return None
 
 
 def person_link(url, title):
@@ -153,6 +170,10 @@ def run_signals(max_queries=None):
             run.cost += cost
             run.results += len(items)
             for it in items:
+                real = resolve(it["url"])
+                if not real:
+                    continue
+                it["url"] = real if "google.com/goto" not in it["url"] else real.split("?")[0]
                 link, name_guess, channel = person_link(it["url"], it["title"])
                 if it["url"] in seen or link in seen:
                     continue
