@@ -95,8 +95,10 @@ def resolve(url):
         return url
     try:
         r = requests.get(url, headers=_UA, timeout=15, allow_redirects=True)
-        if "google." not in r.url.split("/")[2]:
-            return r.url.split("?")[0]
+        # First hop that leaves Google is the real result (later hops may be a site's login wall).
+        for hop in [h.headers.get("Location", "") for h in r.history] + [r.url]:
+            if hop.startswith("http") and "google." not in hop.split("/")[2]:
+                return hop.split("?")[0]
         m = re.search(r'https://(?![^"\'<>]*google\.)[^"\'<>\s&]+', r.text)
         return m.group(0).split("?")[0] if m else None
     except Exception:
