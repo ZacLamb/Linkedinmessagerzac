@@ -126,7 +126,7 @@ def debug_serp(q: str = 'site:linkedin.com/jobs "merchant cash advance" sales', 
     """Raw DataForSEO items for one query (behind the login), for tuning the signal finder."""
     import base64, json as _j, requests as _rq
     from app.signals import _auth, DFS_URL
-    body = [{"keyword": q, "location_code": 2840, "language_code": "en", "depth": 10, "search_param": "&tbs=qdr:" + window}]
+    body = [{"keyword": q, "location_code": 2840, "language_code": "en", "depth": 10, **({"search_param": "&tbs=qdr:" + window} if window else {})}]
     j = _rq.post(DFS_URL, headers={"Authorization": _auth(), "Content-Type": "application/json"}, data=_j.dumps(body), timeout=60).json()
     task = (j.get("tasks") or [{}])[0]
     items = [it for res in (task.get("result") or []) for it in (res.get("items") or [])]
